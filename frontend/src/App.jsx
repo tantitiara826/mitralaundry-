@@ -489,6 +489,8 @@ export default function App() {
   const [laundries, setLaundries] = useState([]);
   const [orders, setOrders] = useState([]);
   const [pending, setPending] = useState([]);
+  const [partnerships, setPartnerships] = useState({ laundries: [], masjid: [] });
+  const [partnershipSearch, setPartnershipSearch] = useState('');
   const [services, setServices] = useState([]);
   const [orderLaundries, setOrderLaundries] = useState([]);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -571,12 +573,23 @@ export default function App() {
     setPending(result.laundries);
   }, []);
 
+  const loadPartnerships = useCallback(async () => {
+    const result = await api('/admin/partnerships');
+    setPartnerships({
+      laundries: result.laundries || [],
+      masjid: result.masjid || [],
+    });
+  }, []);
+
   useEffect(() => {
     if (!user) return;
     loadOrders().catch((error) => flash(error.message));
     if (isOwner) loadServices().catch((error) => flash(error.message));
-    if (isAdmin) loadPending().catch((error) => flash(error.message));
-  }, [user, isOwner, isAdmin, loadOrders, loadServices, loadPending, flash]);
+    if (isAdmin) {
+      loadPending().catch((error) => flash(error.message));
+      loadPartnerships().catch((error) => flash(error.message));
+    }
+  }, [user, isOwner, isAdmin, loadOrders, loadServices, loadPending, loadPartnerships, flash]);
 
   const search = async (event) => {
     event?.preventDefault();
@@ -818,6 +831,22 @@ export default function App() {
   const activeServices = useMemo(() => laundries.flatMap((laundry) =>
     laundry.layanan.map((service) => ({ ...service, id_laundry: laundry.id_laundry, nama_laundry: laundry.nama_laundry })),
   ), [laundries]);
+  const filteredPartnershipLaundries = useMemo(() => {
+    const query = partnershipSearch.trim().toLocaleLowerCase('id');
+    if (!query) return partnerships.laundries;
+    return partnerships.laundries.filter((laundry) =>
+      laundry.nama_laundry.toLocaleLowerCase('id').includes(query) ||
+      laundry.masjid.some((mosque) => mosque.nama_masjid.toLocaleLowerCase('id').includes(query)),
+    );
+  }, [partnerships.laundries, partnershipSearch]);
+  const filteredPartnershipMosques = useMemo(() => {
+    const query = partnershipSearch.trim().toLocaleLowerCase('id');
+    if (!query) return partnerships.masjid;
+    return partnerships.masjid.filter((mosque) =>
+      mosque.nama_masjid.toLocaleLowerCase('id').includes(query) ||
+      mosque.laundry.some((laundry) => laundry.nama_laundry.toLocaleLowerCase('id').includes(query)),
+    );
+  }, [partnerships.masjid, partnershipSearch]);
   if (!ready) return <div className="loading-screen"><span className="spinner" />Menyiapkan ruang kerja…</div>;
   if (!user) return <AuthScreen onSession={acceptSession} />;
 
@@ -825,7 +854,7 @@ export default function App() {
     ? [['directory', 'Cari mitra', 'search'], ['orders', 'Pesanan saya', 'order']]
     : isOwner
       ? [['orders', 'Pesanan masuk', 'order'], ['services', 'Layanan & harga', 'shop']]
-      : [['verification', 'Verifikasi mitra', 'check']];
+      : [['verification', 'Verifikasi mitra', 'check'], ['partnerships', 'Laundry & masjid', 'shop']];
 
   return (
     <>
@@ -1064,6 +1093,59 @@ export default function App() {
             </div>
           </article>)}</div> : <div className="empty-state panel"><span className="empty-icon"><Icon name="check" size={24} /></span>
             <h3>Semua pengajuan sudah ditinjau</h3><p>Pengajuan mitra baru akan muncul di sini.</p></div>}
+        </section>}
+
+        {isAdmin && tab === 'partnerships' && <section className="content-section">
+          <div className="section-heading partnership-heading">
+            <div><span className="eyebrow">JARINGAN MITRA</span>
+              <h2>Laundry Bermitra &amp; Masjid Terhubung</h2>
+              <p className="muted">Relasi masjid dan laundry dihitung dari transaksi pesanan yang tercatat.</p>
+            </div>
+            <button className="button button-outline" onClick={() => loadPartnerships().catch((error) => flash(error.message))}>
+              Muat ulang
+            </button>
+          </div>
+          <label className="field partnership-search">
+            <span>Cari nama laundry atau masjid</span>
+            <input value={partnershipSearch} onChange={(event) => setPartnershipSearch(event.target.value)}
+              placeholder="Ketik nama laundry atau masjid" />
+          </label>
+          <div className="partnership-section panel">
+            <div className="panel-heading"><div><h2>Laundry terverifikasi</h2>
+              <p>{filteredPartnershipLaundries.length} laundry ditampilkan</p></div></div>
+            {filteredPartnershipLaundries.length ? <div className="partnership-table-wrap">
+              <table className="partnership-table">
+                <thead><tr><th>Nama laundry</th><th>Status toko</th><th>Masjid terhubung</th></tr></thead>
+                <tbody>{filteredPartnershipLaundries.map((laundry) => <tr key={laundry.id_laundry}>
+                  <td>{laundry.nama_laundry}</td>
+                  <td><span className={`operational-badge ${laundry.status_operasional === 'tutup_sementara' ? 'operational-closed' : 'operational-open'}`}>
+                    <i /> {laundry.status_operasional === 'tutup_sementara' ? 'Tutup Sementara' : 'Buka'}
+                  </span></td>
+                  <td>{laundry.masjid.length
+                    ? <div className="partnership-tags">{laundry.masjid.map((mosque) =>
+                        <span className="partnership-tag" key={mosque.id_masjid}>{mosque.nama_masjid}</span>)}</div>
+                    : <span className="partnership-empty">Belum ada transaksi dengan masjid.</span>}</td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <div className="empty-mini partnership-empty-state">Tidak ada laundry yang cocok dengan pencarian.</div>}
+          </div>
+          <div className="partnership-section panel">
+            <div className="panel-heading"><div><h2>Masjid terdaftar</h2>
+              <p>{filteredPartnershipMosques.length} masjid ditampilkan</p></div></div>
+            {filteredPartnershipMosques.length ? <div className="partnership-table-wrap">
+              <table className="partnership-table">
+                <thead><tr><th>Nama masjid</th><th>Alamat</th><th>Laundry mitra</th></tr></thead>
+                <tbody>{filteredPartnershipMosques.map((mosque) => <tr key={mosque.id_masjid}>
+                  <td>{mosque.nama_masjid}</td>
+                  <td>{mosque.alamat}</td>
+                  <td>{mosque.laundry.length
+                    ? <div className="partnership-tags">{mosque.laundry.map((laundry) =>
+                        <span className="partnership-tag" key={laundry.id_laundry}>{laundry.nama_laundry}</span>)}</div>
+                    : <span className="partnership-empty">Belum terhubung melalui transaksi.</span>}</td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <div className="empty-mini partnership-empty-state">Tidak ada masjid yang cocok dengan pencarian.</div>}
+          </div>
         </section>}
 
         {orderModalOpen && <OrderDialog

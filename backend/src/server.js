@@ -378,6 +378,51 @@ app.get('/api/admin/laundries', requireAuth, requireRole('admin'), asyncRoute(as
   res.json({ laundries: rows });
 }));
 
+app.get('/api/admin/partnerships', requireAuth, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const [laundries] = await pool.execute(
+    `SELECT id_laundry, nama_laundry, status_operasional
+     FROM laundry
+     WHERE status_verifikasi = 'disetujui'
+     ORDER BY nama_laundry`,
+  );
+  const [mosques] = await pool.execute(
+    `SELECT m.id_masjid, m.nama_masjid, m.alamat
+     FROM masjid m
+     ORDER BY m.nama_masjid`,
+  );
+  const [partnerships] = await pool.execute(
+    `SELECT DISTINCT p.id_laundry, p.id_masjid, m.nama_masjid
+     FROM pesanan p
+     JOIN laundry l ON l.id_laundry = p.id_laundry
+     JOIN masjid m ON m.id_masjid = p.id_masjid
+     WHERE l.status_verifikasi = 'disetujui'
+     ORDER BY m.nama_masjid`,
+  );
+  const mosquesByLaundry = new Map(laundries.map((laundry) => [String(laundry.id_laundry), []]));
+  const laundriesByMosque = new Map(mosques.map((mosque) => [String(mosque.id_masjid), []]));
+  for (const partnership of partnerships) {
+    const laundryMosques = mosquesByLaundry.get(String(partnership.id_laundry));
+    if (laundryMosques && !laundryMosques.some((mosque) => mosque.id_masjid === partnership.id_masjid)) {
+      laundryMosques.push({ id_masjid: partnership.id_masjid, nama_masjid: partnership.nama_masjid });
+    }
+    const mosqueLaundries = laundriesByMosque.get(String(partnership.id_masjid));
+    if (mosqueLaundries && !mosqueLaundries.some((laundry) => laundry.id_laundry === partnership.id_laundry)) {
+      const laundry = laundries.find((item) => item.id_laundry === partnership.id_laundry);
+      if (laundry) mosqueLaundries.push({ id_laundry: laundry.id_laundry, nama_laundry: laundry.nama_laundry });
+    }
+  }
+  res.json({
+    laundries: laundries.map((laundry) => ({
+      ...laundry,
+      masjid: mosquesByLaundry.get(String(laundry.id_laundry)) || [],
+    })),
+    masjid: mosques.map((mosque) => ({
+      ...mosque,
+      laundry: laundriesByMosque.get(String(mosque.id_masjid)) || [],
+    })),
+  });
+}));
+
 app.patch('/api/admin/laundries/:id/verification', requireAuth, requireRole('admin'), asyncRoute(async (req, res) => {
   const { status } = req.body;
   if (!['disetujui', 'ditolak'].includes(status)) throw httpError(400, 'Status verifikasi tidak valid.');
