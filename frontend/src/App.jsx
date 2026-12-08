@@ -50,6 +50,7 @@ function Icon({ name, size = 18 }) {
     order: <><path d="M5 4h14v17H5z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
     shop: <><path d="M3 10h18l-2-6H5l-2 6Z" /><path d="M5 10v10h14V10m-9 10v-6h4v6" /></>,
     check: <><path d="m5 12 4 4L19 6" /></>,
+    pause: <><path d="M8 5v14m8-14v14" /></>,
     arrow: <><path d="M5 12h14m-7-7 7 7-7 7" /></>,
     locate: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -358,12 +359,16 @@ function OrderDialog({ laundries, initialLaundryId, loading, busy, onClose, onSu
   const [notes, setNotes] = useState('');
   useEffect(() => {
     if (!laundries.length) return;
-    const preferred = laundries.find((item) => String(item.id_laundry) === String(initialLaundryId));
-    setLaundryId((current) => preferred?.id_laundry
-      ? String(preferred.id_laundry)
-      : laundries.some((item) => String(item.id_laundry) === current)
-        ? current
-        : String(laundries[0].id_laundry));
+    const preferred = laundries.find((item) => String(item.id_laundry) === String(initialLaundryId) &&
+      item.status_operasional !== 'tutup_sementara');
+    setLaundryId((current) => {
+      if (preferred?.id_laundry) return String(preferred.id_laundry);
+      if (laundries.some((item) => String(item.id_laundry) === current && item.status_operasional !== 'tutup_sementara')) {
+        return current;
+      }
+      const available = laundries.find((item) => item.status_operasional !== 'tutup_sementara');
+      return available ? String(available.id_laundry) : '';
+    });
   }, [initialLaundryId, laundries]);
 
   const laundry = laundries.find((item) => String(item.id_laundry) === laundryId);
@@ -408,12 +413,19 @@ function OrderDialog({ laundries, initialLaundryId, loading, busy, onClose, onSu
                 setQuantities({});
               }} required>
                 <option value="">Pilih mitra laundry</option>
-                {laundries.map((item) => <option key={item.id_laundry} value={item.id_laundry}>
+                {laundries.map((item) => <option key={item.id_laundry} value={item.id_laundry}
+                  disabled={item.status_operasional === 'tutup_sementara'}>
                   {item.nama_laundry} · radius {item.area_layanan} km
+                  {item.status_operasional === 'tutup_sementara' ? ' · Tutup sementara' : ''}
                 </option>)}
               </select>
             </label>
+            {laundries.length > 0 && laundries.every((item) => item.status_operasional === 'tutup_sementara') &&
+              <p className="closed-store-warning" role="status">Semua mitra laundry saat ini tutup sementara.</p>}
             {laundry && <>
+              {laundry.status_operasional === 'tutup_sementara' && <p className="closed-store-warning" role="status">
+                Mitra ini sedang tutup sementara dan belum menerima pesanan baru.
+              </p>}
               <div className="dialog-services">
                 <div className="dialog-subheading"><strong>Layanan dan jumlah</strong>
                   <span>Pilih satu atau beberapa layanan</span></div>
@@ -457,7 +469,8 @@ function OrderDialog({ laundries, initialLaundryId, loading, busy, onClose, onSu
             </>}
             <div className="dialog-actions">
               <button type="button" className="button button-outline" onClick={onClose} disabled={busy}>Batal</button>
-              <button type="submit" className="button button-primary" disabled={busy || loading || !selectedItems.length}>
+              <button type="submit" className="button button-primary"
+                disabled={busy || loading || !selectedItems.length || laundry?.status_operasional === 'tutup_sementara'}>
                 {busy ? 'Mengirim pesanan…' : 'Kirim pesanan'}
               </button>
             </div>
@@ -493,6 +506,7 @@ export default function App() {
   const [serviceForm, setServiceForm] = useState({ nama_layanan: '', harga: '', satuan: 'pcs' });
   const [editingServiceId, setEditingServiceId] = useState(null);
   const [savingService, setSavingService] = useState(false);
+  const [savingOperationalStatus, setSavingOperationalStatus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [celebrationId, setCelebrationId] = useState(0);
@@ -713,6 +727,23 @@ export default function App() {
     }
   };
 
+  const updateOperationalStatus = async () => {
+    const status = user.status_operasional === 'tutup_sementara' ? 'buka' : 'tutup_sementara';
+    setSavingOperationalStatus(true);
+    try {
+      const result = await api('/laundries/me/operational-status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status_operasional: status }),
+      });
+      setUser((current) => ({ ...current, status_operasional: result.status_operasional }));
+      flash(`Status toko diperbarui menjadi ${status === 'buka' ? 'Buka' : 'Tutup Sementara'}.`, 'success');
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setSavingOperationalStatus(false);
+    }
+  };
+
   const addService = async (event) => {
     event.preventDefault();
     setSavingService(true);
@@ -894,11 +925,19 @@ export default function App() {
               {laundries.map((laundry) => <article className="laundry-card panel" key={laundry.id_laundry}>
                 <div className="laundry-card-head">
                   <div className="laundry-avatar"><Icon name="shop" size={20} /></div>
-                  <div className="laundry-distance">{laundry.jarak_km} km</div>
+                  <div className="laundry-badges">
+                    <div className="laundry-distance">{laundry.jarak_km} km</div>
+                    <span className={`operational-badge ${laundry.status_operasional === 'tutup_sementara' ? 'operational-closed' : 'operational-open'}`}>
+                      <i /> {laundry.status_operasional === 'tutup_sementara' ? 'Tutup Sementara' : 'Buka'}
+                    </span>
+                  </div>
                 </div>
                 <h3>{laundry.nama_laundry}</h3>
                 <p className="laundry-address"><Icon name="pin" size={14} />{laundry.alamat}</p>
                 <div className="verified-label"><Icon name="check" size={14} /> Mitra resmi terverifikasi</div>
+                {laundry.status_operasional === 'tutup_sementara' && <p className="closed-store-warning" role="status">
+                  Mitra sedang tutup sementara dan belum menerima pesanan baru.
+                </p>}
                 <div className="service-list">
                   {laundry.layanan.map((service) => <div className="service-row" key={service.id_layanan}>
                     <div><strong>{service.nama_layanan}</strong>
@@ -908,9 +947,9 @@ export default function App() {
                   {!laundry.layanan.length && <span className="muted">Belum ada layanan aktif.</span>}
                 </div>
                 <button className="button button-primary partner-order-button"
-                  disabled={!laundry.layanan.length}
+                  disabled={!laundry.layanan.length || laundry.status_operasional === 'tutup_sementara'}
                   onClick={() => openOrderDialog(laundry)}>
-                  Buat pesanan <Icon name="arrow" size={15} />
+                  {laundry.status_operasional === 'tutup_sementara' ? 'Tutup sementara' : <>Buat pesanan <Icon name="arrow" size={15} /></>}
                 </button>
                 <ContactLinks phone={laundry.telepon}
                   message={`Halo ${laundry.nama_laundry}, saya ${user.nama_lengkap}. Saya ingin bertanya mengenai layanan: ${laundry.layanan.map((service) => service.nama_layanan).join(', ') || 'laundry perlengkapan ibadah'}.`}
@@ -939,9 +978,17 @@ export default function App() {
         {isOwner && tab === 'orders' && <section className="content-section">
           <div className="section-heading"><div><span className="eyebrow">OPERASIONAL LAUNDRY</span>
             <h2>Pesanan masuk <span className="result-count">{orders.length}</span></h2></div>
-            <span className={`verification-chip ${user.status_verifikasi === 'disetujui' ? 'approved' : 'waiting'}`}>
-              <i /> {user.status_verifikasi === 'disetujui' ? 'Mitra terverifikasi' : 'Menunggu verifikasi'}
-            </span></div>
+            <div className="owner-status-actions">
+              <span className={`verification-chip ${user.status_verifikasi === 'disetujui' ? 'approved' : 'waiting'}`}>
+                <i /> {user.status_verifikasi === 'disetujui' ? 'Mitra terverifikasi' : 'Menunggu verifikasi'}
+              </span>
+              <button type="button" className={`operational-toggle ${user.status_operasional === 'tutup_sementara' ? 'operational-toggle-closed' : 'operational-toggle-open'}`}
+                onClick={updateOperationalStatus} disabled={savingOperationalStatus || !user.id_laundry}
+                aria-pressed={user.status_operasional === 'buka'}>
+                <Icon name={user.status_operasional === 'tutup_sementara' ? 'pause' : 'check'} size={15} />
+                {savingOperationalStatus ? 'Menyimpan…' : user.status_operasional === 'tutup_sementara' ? 'Buka Toko' : 'Tutup Sementara'}
+              </button>
+            </div></div>
           {orders.length ? <div className="orders-grid">{orders.map((order) => <OrderCard key={order.id_pesanan}
             order={order} role={user.peran} onUpdate={updateOrder} />)}</div>
             : <div className="empty-state panel"><span className="empty-icon"><Icon name="order" size={24} /></span>
@@ -999,6 +1046,17 @@ export default function App() {
             <div className="partner-detail"><span>Telepon</span><strong>{partner.telepon} · {partner.nomor_hp}</strong></div>
             <div className="partner-detail"><span>Area layanan</span><strong>Radius {partner.area_layanan} km</strong></div>
             <div className="partner-detail"><span>Koordinat</span><strong>{Number(partner.lat).toFixed(5)}, {Number(partner.lng).toFixed(5)}</strong></div>
+            <div className="verification-services">
+              <span>Layanan yang ditawarkan</span>
+              {partner.layanan?.length
+                ? <ul>{partner.layanan.map((service) => <li key={service.id_layanan}>
+                    <span>{service.nama_layanan} <small>{money(service.harga)} / {service.satuan}</small></span>
+                    <small className={service.aktif ? 'service-status-active' : 'service-status-inactive'}>
+                      {service.aktif ? 'Aktif' : 'Nonaktif'}
+                    </small>
+                  </li>)}</ul>
+                : <p>Belum ada layanan yang ditambahkan.</p>}
+            </div>
             <div className="verification-actions">
               <button className="button button-primary" onClick={() => updateVerification(partner.id_laundry, 'disetujui')}>
                 <Icon name="check" size={16} /> Setujui mitra</button>

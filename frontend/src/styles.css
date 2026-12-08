@@ -1,8 +1,17 @@
 @import "tailwindcss";
 
 :root {
+  --brand-primary: #0D9488;
+  --brand-hover: #0F766E;
+  --accent-amber: #F59E0B;
+  --accent-amber-hover: #D97706;
+  --accent-cyan: #06B6D4;
+  --surface-page: #F8FAFC;
+  --surface-warm: #FAF9F6;
+  --text-strong: #0F172A;
+  --text-muted: #475569;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #23332f; background: #f5f7f5; font-synthesis: none; text-rendering: optimizeLegibility;
+  color: var(--text-strong); background: var(--surface-page); font-synthesis: none; text-rendering: optimizeLegibility;
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 360px; min-height: 100vh; }
@@ -36,7 +45,13 @@ button { cursor: pointer; }
 .page-heading p { margin: 0; color: #788780; font-size: 14px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 15px; border: 1px solid transparent; border-radius: 11px; font-size: 12px; font-weight: 650; transition: .16s ease; }
 .button:disabled { cursor: wait; opacity: .6; }
-.button-primary { color: white; background: #176f5d; box-shadow: 0 4px 12px #176f5d20; }
+.button-primary { color: white; background: var(--brand-primary); box-shadow: 0 4px 12px #0d948820; }
+.button-primary:hover:not(:disabled) {
+  border-color: var(--brand-hover);
+  color: white;
+  background: var(--brand-hover);
+  box-shadow: 0 4px 14px #0f766e24;
+}
 .button:hover:not(:disabled) {
   border-color: #3b78c5;
   color: #245f9f;
@@ -211,6 +226,15 @@ button { cursor: pointer; }
 .partner-detail { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f2f0; font-size: 9px; }
 .partner-detail span { color: #929d97; }
 .partner-detail strong { color: #596a61; font-weight: 600; text-align: right; }
+.verification-services { margin-top: 11px; }
+.verification-services > span { color: #929d97; font-size: 9px; }
+.verification-services > p { margin: 7px 0 0; color: #89958e; font-size: 9px; }
+.verification-services ul { display: grid; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.verification-services li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; color: #596a61; font-size: 9px; }
+.verification-services li span { display: grid; gap: 3px; }
+.verification-services li small { color: #89958e; font-size: 8px; }
+.verification-services li .service-status-active { color: #288267; }
+.verification-services li .service-status-inactive { color: #9a7a3a; }
 .verification-actions { display: flex; gap: 8px; margin-top: 14px; }
 .verification-actions .button { min-height: 35px; padding: 0 10px; font-size: 10px; }
 .footer-note { display: flex; justify-content: space-between; gap: 14px; margin-top: 43px; padding: 15px 0 4px; border-top: 1px solid #e4eae6; color: #98a39d; font-size: 9px; }
@@ -340,6 +364,127 @@ button { cursor: pointer; }
   .dialog-service-row { align-items: flex-start; }
   .quantity-input { width: 82px; }
 }
+.app-shell { color: var(--text-strong); background: var(--surface-page); }
+.topbar { border-color: #E2E8F0; background: #FFFFFFED; }
+.brand, .account-copy strong, .page-heading h1, .section-heading h2, .dialog-heading h2,
+.section-title h2, .panel-heading h2, .order-top h3, .auth-form h2 { color: var(--text-strong); }
+.brand-mark, .brand-accent, .nav-link:hover, .nav-active, .nav-active::after,
+.icon-button:hover, .button-primary, .icon-soft, .coordinate-row svg, .map-legend i,
+.laundry-map-marker span, .result-count, .sort-label svg, .laundry-avatar,
+.laundry-distance, .add-service, .phone-link, .dialog-service-check input,
+.dialog-estimate > strong, .empty-icon, .cart-icon, .text-button, .spinner {
+  color: var(--brand-primary);
+}
+.brand-mark, .button-primary, .add-service:hover { color: #fff; background-color: var(--brand-primary); }
+.brand-accent, .nav-link:hover, .nav-active, .phone-link, .text-button { color: var(--brand-primary); }
+.nav-active::after, .map-legend i, .laundry-map-marker span { background-color: var(--brand-primary); }
+.button-primary { border-color: var(--brand-primary); }
+.button-primary:hover:not(:disabled) {
+  border-color: var(--brand-hover);
+  color: #fff;
+  background-color: var(--brand-hover);
+}
+.button:hover:not(:disabled) {
+  border-color: var(--brand-hover);
+  color: var(--brand-hover);
+  background-color: #fff;
+  box-shadow: 0 4px 14px #0F766E18;
+}
+.icon-soft, .nav-count, .avatar, .laundry-avatar, .laundry-distance,
+.result-count, .empty-icon, .cart-icon, .add-service {
+  border-color: #CCFBF1;
+  color: var(--brand-hover);
+  background-color: #F0FDFA;
+}
+.field input:focus, .field select:focus, .field textarea:focus, .quantity-input:focus,
+.cart-bar input:focus { border-color: var(--brand-primary); box-shadow: 0 0 0 3px #0D948812; }
+.dialog-service-check input { accent-color: var(--brand-primary); }
+.dialog-estimate { border-color: #99F6E4; background: #F0FDFA; }
+.origin-map-marker span { background: var(--accent-amber); }
+.status-menunggu_konfirmasi, .verification-chip.waiting {
+  color: #92400E;
+  background: #FEF3C7;
+}
+.status-menunggu_konfirmasi { border-color: #FDE68A; }
+.status-dikonfirmasi, .status-dijemput, .status-diproses {
+  color: #0E7490;
+  background: #CFFAFE;
+}
+.status-siap_diambil { color: #0E7490; background: #CFFAFE; }
+.status-selesai, .verification-chip.approved, .notice-success {
+  border-color: #99F6E4;
+  color: var(--brand-hover);
+  background: #F0FDFA;
+}
+.timeline-row i { background: var(--accent-cyan); }
+.verification-services li .service-status-active { color: var(--brand-hover); }
+.verification-services li .service-status-inactive { color: var(--accent-amber-hover); }
+.auth-art { background: var(--brand-hover); }
+.auth-art::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image:
+    linear-gradient(180deg, #0F766E55 0%, #0F766E26 42%, #0F766E0A 100%),
+    url("https://images.unsplash.com/photo-1564769625905-50e93615e769?auto=format&fit=crop&w=1600&q=85");
+  background-position: center, center 42%;
+  background-size: cover;
+  clip-path: polygon(0 0, 100% 0, 100% 56%, 0 36%);
+  content: "";
+  pointer-events: none;
+}
+.brand-light { color: #fff; text-shadow: 0 1px 12px #0f172a80; }
+.brand-light .brand-accent { color: #A5F3FC; }
+.brand-light .brand-mark { color: var(--brand-hover); background: #F0FDFA; }
+.auth-copy h1 { color: #fff; text-shadow: 0 2px 18px #0f172a38; }
+.auth-copy p { color: #E0F2F1; text-shadow: 0 1px 10px #0f172a40; }
+.eyebrow-light { color: #A5F3FC; text-shadow: 0 1px 8px #0f172a80; }
+.auth-art-note { color: #E0F2F1; text-shadow: 0 1px 8px #0f172a66; }
+.brand-light .brand-mark { color: var(--brand-hover); background: #CCFBF1; }
+.brand-light .brand-accent, .eyebrow-light { color: #A5F3FC; }
+.auth-bubble { border-color: #A5F3FC8C; }
+.success-bubble { border-color: #06B6D4A6; }
+.success-bubble { background: radial-gradient(circle at 34% 30%, #fffefb 0 8%, #CFFAFEA8 39%, #06B6D44D 100%); }
+.button-outline { border-color: #CBD5E1; color: var(--text-muted); }
+.quick-contact:hover, .quick-contact:focus-visible { border-color: var(--accent-cyan); color: #0E7490; }
+.nav-link, .account-copy span, .eyebrow, .page-heading p, .section-title p, .panel-heading p,
+.field, .coordinate-row, .map-legend, .map-attribution, .sort-label, .laundry-address,
+.service-row span, .manage-service span, .phone-link, .dialog-heading p, .dialog-loading,
+.dialog-subheading span, .dialog-service-check small, .dialog-estimate > span,
+.dialog-estimate small, .empty-state p, .muted, .footer-note, .order-ref, .order-top p,
+.order-items > div, .order-note, .order-total, .timeline-row, .timeline-row small,
+.timeline-row b, .partner-detail span, .verification-services li, .switch-mode {
+  color: var(--text-muted);
+}
+.page-heading p, .section-heading p { color: var(--text-muted); }
+.field input, .field select, .field textarea { color: var(--text-strong); background: var(--surface-warm); }
+.map-frame { background: #E2E8F0; }
+.whatsapp-contact svg { color: var(--brand-primary); }
+.instagram-contact svg { color: var(--accent-cyan); }
+.text-button.cancel-order { color: #A94E4E; }
+.laundry-badges { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.operational-badge { display: inline-flex; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 8px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.operational-badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.operational-open { color: #0F766E; background: #CCFBF1; }
+.operational-closed { color: #92400E; background: #FEF3C7; }
+.closed-store-warning { margin: 0 0 11px; padding: 8px 10px; border: 1px solid #FDE68A; border-radius: 9px; color: #92400E; background: #FFFBEB; font-size: 10px; line-height: 1.45; }
+.owner-status-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 9px; }
+.operational-toggle { display: inline-flex; min-height: 37px; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; transition: .16s ease; }
+.operational-toggle:disabled { cursor: wait; opacity: .6; }
+.operational-toggle-open { border-color: #99F6E4; color: #0F766E; background: #F0FDFA; }
+.operational-toggle-open:hover:not(:disabled) { border-color: #0D9488; background: #CCFBF1; }
+.operational-toggle-closed { border-color: #FDE68A; color: #92400E; background: #FFFBEB; }
+.operational-toggle-closed:hover:not(:disabled) { border-color: #F59E0B; background: #FEF3C7; }
+.operational-toggle:focus-visible { outline: 3px solid #06B6D455; outline-offset: 2px; }
+.button.button-primary:hover:not(:disabled) {
+  border-color: var(--brand-hover);
+  color: #fff;
+  background-color: var(--brand-hover);
+}
+.verification-chip.waiting i { background: var(--accent-amber); }
+.status-menunggu_konfirmasi:hover, .verification-chip.waiting:hover { background: var(--accent-amber-hover); color: #fff; }
+.muted, .footer-note, .page-heading p, .section-title p, .panel-heading p,
+.map-attribution, .sort-label, .order-top p, .order-note, .timeline-row { color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
   .auth-bubble, .success-bubble { animation: none; }

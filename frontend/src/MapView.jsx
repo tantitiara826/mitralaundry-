@@ -76,7 +76,7 @@ export default function MapView({ center, laundries, radiusKm, onChoose }) {
         <Circle
           center={[mapCenter.lat, mapCenter.lng]}
           radius={mapRadiusKm * 1000}
-          pathOptions={{ color: '#176f5d', fillColor: '#5aa488', fillOpacity: 0.12, weight: 2 }}
+          pathOptions={{ color: '#0D9488', fillColor: '#06B6D4', fillOpacity: 0.12, weight: 2 }}
         />
         {isValidCenter(center) && (
           <Marker position={[center.lat, center.lng]} icon={originIcon}>
@@ -87,6 +87,7 @@ export default function MapView({ center, laundries, radiusKm, onChoose }) {
           <Marker key={laundry.id_laundry} position={[Number(laundry.lat), Number(laundry.lng)]} icon={icon}>
             <Popup>
               <strong>{laundry.nama_laundry}</strong>
+              <br />{laundry.status_operasional === 'tutup_sementara' ? 'Tutup sementara' : 'Buka'}
               <br />
               {laundry.jarak_km} km · radius {laundry.area_layanan} km
               <br />

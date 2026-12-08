@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS laundry (
   area_layanan DECIMAL(7,2) NOT NULL COMMENT 'Radius maksimal layanan dalam KM',
   status_verifikasi ENUM('menunggu_verifikasi', 'disetujui', 'ditolak')
     NOT NULL DEFAULT 'menunggu_verifikasi',
+  status_operasional ENUM('buka', 'tutup_sementara')
+    NOT NULL DEFAULT 'buka',
   dibuat_pada TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id_laundry),
   UNIQUE KEY uq_laundry_pengguna (id_pengguna),

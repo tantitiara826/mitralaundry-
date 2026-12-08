@@ -21,7 +21,7 @@ Butuh Node.js 20+ (diuji dengan Node 26), npm, dan MySQL 8.4.3 yang berjalan dar
 ### 1. Siapkan database dan API
 
 1. Pastikan MySQL aktif di Laragon. Di phpMyAdmin, impor `backend/database/schema.sql`. Skema ini ditujukan untuk database pengembangan baru bernama `proyek_mitralaundry`.
-   Untuk database yang sudah berisi tabel dan data, jangan impor ulang seluruh skema; jalankan migrasi satu kali yang relevan: `backend/database/migrations/20261206_add_antar_jemput_to_pesanan.sql` dan `backend/database/migrations/20261207_add_instagram_to_laundry.sql`.
+   Untuk database yang sudah berisi tabel dan data, jangan impor ulang seluruh skema; jalankan migrasi satu kali yang relevan: `backend/database/migrations/20261206_add_antar_jemput_to_pesanan.sql`, `backend/database/migrations/20261207_add_instagram_to_laundry.sql`, dan `backend/database/migrations/20261208_add_laundry_operational_status.sql`.
 2. Pada **Terminal 1**:
 
    ```powershell

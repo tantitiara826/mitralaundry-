@@ -99,7 +99,7 @@ async function publicUser(id) {
             ST_Longitude(m.lokasi) AS lng_masjid, ST_Latitude(m.lokasi) AS lat_masjid,
             l.id_laundry, l.nama_laundry, l.alamat AS alamat_laundry,
             l.telepon AS telepon_laundry, ${instagramSelect},
-            l.area_layanan, l.status_verifikasi
+            l.area_layanan, l.status_verifikasi, l.status_operasional
      FROM pengguna p
      LEFT JOIN masjid m ON m.id_pengguna = p.id_pengguna
      LEFT JOIN laundry l ON l.id_pengguna = p.id_pengguna
@@ -159,8 +159,9 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
       );
     } else {
       await connection.execute(
-        `INSERT INTO laundry (id_pengguna, nama_laundry, alamat, telepon, lokasi, area_layanan)
-         VALUES (?, ?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?)`,
+        `INSERT INTO laundry
+           (id_pengguna, nama_laundry, alamat, telepon, lokasi, area_layanan, status_verifikasi)
+         VALUES (?, ?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?, 'menunggu_verifikasi')`,
         [userResult.insertId, nama_entitas.trim(), alamat.trim(), nomor_hp.trim(),
           pointWkt(Number(lat), Number(lng)), Number(area_layanan)],
       );
@@ -220,7 +221,8 @@ app.get('/api/laundries', asyncRoute(async (req, res) => {
 
   const instagramSelect = await laundryInstagramSelect('l', 'instagram');
   const [rows] = await pool.execute(
-    `SELECT l.id_laundry, l.nama_laundry, l.alamat, l.telepon, ${instagramSelect}, l.area_layanan,
+    `SELECT l.id_laundry, l.nama_laundry, l.alamat, l.telepon, ${instagramSelect},
+            l.area_layanan, l.status_operasional,
             ST_Longitude(l.lokasi) AS lng, ST_Latitude(l.lokasi) AS lat,
             ROUND(ST_Distance_Sphere(l.lokasi, ST_GeomFromText(?, 4326, 'axis-order=long-lat')) / 1000, 2) AS jarak_km
      FROM laundry l
@@ -236,7 +238,8 @@ app.get('/api/laundries', asyncRoute(async (req, res) => {
 app.get('/api/laundries/verified', requireAuth, requireRole('takmir'), asyncRoute(async (_req, res) => {
   const instagramSelect = await laundryInstagramSelect('laundry', 'instagram');
   const [rows] = await pool.execute(
-    `SELECT id_laundry, nama_laundry, alamat, telepon, ${instagramSelect}, area_layanan
+    `SELECT id_laundry, nama_laundry, alamat, telepon, ${instagramSelect},
+            area_layanan, status_operasional
      FROM laundry
      WHERE status_verifikasi = 'disetujui'
      ORDER BY nama_laundry
@@ -257,6 +260,25 @@ app.get('/api/services', requireAuth, asyncRoute(async (req, res) => {
     [laundryId],
   );
   res.json({ services: rows });
+}));
+
+app.patch('/api/laundries/me/operational-status', requireAuth, requireRole('pemilik_laundry'), asyncRoute(async (req, res) => {
+  const { status_operasional: status } = req.body;
+  if (!['buka', 'tutup_sementara'].includes(status)) {
+    throw httpError(400, 'Status operasional harus buka atau tutup sementara.');
+  }
+  const [result] = await pool.execute(
+    'UPDATE laundry SET status_operasional = ? WHERE id_laundry = ?',
+    [status, req.user.id_laundry],
+  );
+  if (!result.affectedRows) {
+    const [rows] = await pool.execute(
+      'SELECT status_operasional FROM laundry WHERE id_laundry = ?',
+      [req.user.id_laundry],
+    );
+    if (!rows.length) throw httpError(404, 'Data laundry tidak ditemukan.');
+  }
+  res.json({ status_operasional: status });
 }));
 
 app.post('/api/services', requireAuth, requireRole('pemilik_laundry'), asyncRoute(async (req, res) => {
@@ -333,12 +355,26 @@ app.get('/api/admin/laundries', requireAuth, requireRole('admin'), asyncRoute(as
     ? req.query.status : 'menunggu_verifikasi';
   const [rows] = await pool.execute(
     `SELECT l.id_laundry, l.nama_laundry, l.alamat, l.telepon, l.area_layanan,
-            l.status_verifikasi, p.nama_lengkap, p.nomor_hp,
+            l.status_verifikasi, l.status_operasional, p.nama_lengkap, p.nomor_hp,
             ST_Longitude(l.lokasi) AS lng, ST_Latitude(l.lokasi) AS lat
      FROM laundry l JOIN pengguna p ON p.id_pengguna = l.id_pengguna
      WHERE l.status_verifikasi = ? ORDER BY l.dibuat_pada`,
     [status],
   );
+  if (rows.length) {
+    const laundryIds = rows.map((row) => row.id_laundry);
+    const [services] = await pool.query(
+      `SELECT id_layanan, id_laundry, nama_layanan, harga, satuan, aktif
+       FROM layanan
+       WHERE id_laundry IN (${laundryIds.map(() => '?').join(',')})
+       ORDER BY nama_layanan`,
+      laundryIds,
+    );
+    const serviceMap = groupServicesByLaundryId(laundryIds, services);
+    for (const laundry of rows) {
+      laundry.layanan = serviceMap.get(String(laundry.id_laundry)) || [];
+    }
+  }
   res.json({ laundries: rows });
 }));
 
@@ -385,7 +421,8 @@ app.post('/api/orders', requireAuth, requireRole('takmir'), asyncRoute(async (re
     await connection.beginTransaction();
     const serviceIds = [...new Set(normalized.map((item) => item.id_layanan))];
     const [serviceRows] = await connection.query(
-      `SELECT s.id_layanan, s.id_laundry, s.nama_layanan, s.harga, s.satuan
+      `SELECT s.id_layanan, s.id_laundry, s.nama_layanan, s.harga, s.satuan,
+              l.status_operasional
        FROM layanan s JOIN laundry l ON l.id_laundry = s.id_laundry
        WHERE s.aktif = TRUE AND l.status_verifikasi = 'disetujui'
          AND s.id_layanan IN (${serviceIds.map(() => '?').join(',')})
@@ -393,6 +430,9 @@ app.post('/api/orders', requireAuth, requireRole('takmir'), asyncRoute(async (re
       serviceIds,
     );
     if (serviceRows.length !== serviceIds.length) throw httpError(400, 'Ada layanan yang sudah tidak tersedia.');
+    if (serviceRows.some((service) => service.status_operasional === 'tutup_sementara')) {
+      throw httpError(409, 'Mitra sedang tutup sementara dan belum menerima pesanan baru.');
+    }
     const laundryIds = new Set(serviceRows.map((row) => row.id_laundry));
     if (laundryIds.size !== 1 || !laundryIds.has(requestedLaundryId)) {
       throw httpError(400, 'Semua layanan harus aktif dan berasal dari mitra yang dipilih.');
