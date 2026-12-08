@@ -10,5 +10,6 @@ test('validates WGS84 coordinates and creates longitude-first WKT', () => {
 
 test('creates an indexed-search box and falls back around the dateline', () => {
   assert.match(searchBoundsWkt(-6.2, 106.8, 15), /^POLYGON\(\(/);
+  assert.match(searchBoundsWkt(-2.1316, 106.1169, 50), /^POLYGON\(\(/);
   assert.equal(searchBoundsWkt(0, 179.9, 50), null);
 });

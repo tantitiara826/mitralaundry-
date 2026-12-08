@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, clearSession, saveSession } from './api.js';
 import MapView from './MapView.jsx';
 
@@ -7,6 +7,10 @@ const roleName = {
   pemilik_laundry: 'Mitra laundry',
   admin: 'Administrator',
 };
+const DEFAULT_SEARCH_CENTER = { lat: -2.1316, lng: 106.1169 };
+const SEARCH_RADII = [3, 5, 10, 25, 50];
+const isValidCoordinate = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) &&
+  lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
 const statusNames = {
   menunggu_konfirmasi: 'Menunggu konfirmasi',
   dikonfirmasi: 'Dikonfirmasi',
@@ -16,6 +20,12 @@ const statusNames = {
   selesai: 'Selesai',
   ditolak: 'Ditolak',
   dibatalkan: 'Dibatalkan',
+};
+const pickupOptionNames = {
+  tidak_perlu: 'Tidak perlu antar-jemput',
+  antar_saja: 'Laundry mengantar',
+  jemput_saja: 'Laundry menjemput',
+  antar_jemput: 'Antar-jemput',
 };
 const nextOwnerStatus = {
   menunggu_konfirmasi: ['dikonfirmasi', 'ditolak'],
@@ -44,9 +54,59 @@ function Icon({ name, size = 18 }) {
     locate: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
     logout: <><path d="M10 17l5-5-5-5m5 5H3" /><path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" /></>,
+    whatsapp: <><path d="M20.2 11.7a8.2 8.2 0 0 1-12.1 7.2L3 20l1.2-4.9a8.2 8.2 0 1 1 16-3.4Z" /><path d="M8.2 7.8c.2-.5.4-.5.7-.5h.5c.2 0 .4.1.5.4l.8 1.8c.1.2.1.4 0 .6l-.6.7c-.2.2-.2.4 0 .7.5.9 1.3 1.7 2.2 2.2.3.2.5.2.7 0l.8-.9c.2-.2.4-.2.7-.1l1.7.8c.3.1.4.3.4.5 0 .3-.2 1.1-.7 1.5-.5.5-1.1.7-1.8.6-.7-.1-1.5-.4-2.5-.9-1.3-.7-2.5-1.9-3.2-3.2-.5-1-.8-1.8-.8-2.5 0-.7.4-1.3.7-1.7Z" /></>,
+    instagram: <><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r=".7" fill="currentColor" stroke="none" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function whatsappUrl(phone, message) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const international = digits.startsWith('62') ? digits
+    : digits.startsWith('0') ? `62${digits.slice(1)}`
+      : `62${digits}`;
+  return `https://wa.me/${international}?text=${encodeURIComponent(message)}`;
+}
+
+function instagramUrl(value) {
+  const input = String(value || '').trim();
+  if (!input) return '';
+  if (/^https?:\/\//i.test(input)) {
+    try {
+      const url = new URL(input);
+      return ['instagram.com', 'www.instagram.com'].includes(url.hostname.toLowerCase())
+        ? url.href : '';
+    } catch {
+      return '';
+    }
+  }
+  const username = input.replace(/^@/, '');
+  return /^[a-z\d._]{1,30}$/i.test(username)
+    ? `https://www.instagram.com/${encodeURIComponent(username)}/`
+    : '';
+}
+
+function whatsappMessage(order, contactName) {
+  const reference = `PESANAN #${String(order.id_pesanan).padStart(4, '0')}`;
+  const items = (order.items || []).map((item) =>
+    `${item.nama_layanan} (${item.kuantitas} ${item.satuan})`).join(', ');
+  return `Halo ${contactName}, saya ingin menghubungi terkait ${reference}. Ringkasan layanan: ${items || 'belum tersedia'}.`;
+}
+
+function ContactLinks({ phone, message, instagram }) {
+  const whatsapp = whatsappUrl(phone, message);
+  const instagramLink = instagramUrl(instagram);
+  if (!whatsapp && !instagramLink) return null;
+  return <div className="contact-actions">
+    {whatsapp && <a className="quick-contact whatsapp-contact" href={whatsapp} target="_blank" rel="noopener noreferrer">
+      <Icon name="whatsapp" size={16} /> Hubungi via WhatsApp
+    </a>}
+    {instagramLink && <a className="quick-contact instagram-contact" href={instagramLink} target="_blank" rel="noopener noreferrer">
+      <Icon name="instagram" size={16} /> Instagram
+    </a>}
+  </div>;
 }
 
 function Field({ label, className = '', ...props }) {
@@ -58,6 +118,82 @@ function Notice({ tone = 'error', children, onClose }) {
   return <div className={`notice notice-${tone}`} role="status">{children}
     {onClose && <button className="notice-close" onClick={onClose} aria-label="Tutup">×</button>}
   </div>;
+}
+
+const authBubblePositions = [
+  { x: '6%', y: '25%', size: 15, duration: 7.3, delay: -2 },
+  { x: '92%', y: '23%', size: 25, duration: 8.6, delay: -5 },
+  { x: '94%', y: '48%', size: 13, duration: 6.8, delay: -1 },
+  { x: '5%', y: '67%', size: 28, duration: 9.2, delay: -6 },
+  { x: '88%', y: '75%', size: 18, duration: 7.8, delay: -3 },
+  { x: '15%', y: '86%', size: 12, duration: 6.4, delay: -4 },
+  { x: '97%', y: '88%', size: 31, duration: 9.5, delay: -7 },
+  { x: '79%', y: '34%', size: 14, duration: 7.1, delay: -2 },
+];
+
+function FloatingAuthBubbles() {
+  const [popped, setPopped] = useState({});
+  const timers = useRef(new Map());
+
+  useEffect(() => () => {
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+  }, []);
+
+  const popBubble = (index) => {
+    if (popped[index]) return;
+    setPopped((current) => ({ ...current, [index]: true }));
+    const timer = window.setTimeout(() => {
+      setPopped((current) => ({ ...current, [index]: false }));
+      timers.current.delete(index);
+    }, 2400 + (index % 3) * 500);
+    timers.current.set(index, timer);
+  };
+
+  return (
+    <div className="auth-bubbles" aria-label="Gelembung dekoratif">
+      {authBubblePositions.map((bubble, index) => (
+        <button
+          key={index}
+          type="button"
+          className={`auth-bubble ${popped[index] ? 'auth-bubble-popped' : ''}`}
+          style={{
+            '--bubble-x': bubble.x,
+            '--bubble-y': bubble.y,
+            '--bubble-size': `${bubble.size}px`,
+            '--bubble-duration': `${bubble.duration}s`,
+            '--bubble-delay': `${bubble.delay}s`,
+          }}
+          onClick={() => popBubble(index)}
+          aria-label="Pecahkan gelembung"
+          tabIndex={0}
+        />
+      ))}
+    </div>
+  );
+}
+
+function SuccessBubbles({ onDone }) {
+  useEffect(() => {
+    const timer = window.setTimeout(onDone, 1900);
+    return () => window.clearTimeout(timer);
+  }, [onDone]);
+
+  return (
+    <div className="success-bubbles" aria-hidden="true">
+      {Array.from({ length: 14 }, (_, index) => (
+        <span
+          key={index}
+          className="success-bubble"
+          style={{
+            '--bubble-x': `${5 + ((index * 37) % 91)}%`,
+            '--bubble-size': `${12 + ((index * 7) % 21)}px`,
+            '--bubble-duration': `${1.45 + ((index % 5) * 0.1)}s`,
+            '--bubble-delay': `${(index % 7) * 0.045}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
 }
 
 function AuthScreen({ onSession }) {
@@ -91,7 +227,7 @@ function AuthScreen({ onSession }) {
       const payload = mode === 'login'
         ? { nomor_hp: form.nomor_hp, password: form.password }
         : { ...form, lat: Number(form.lat), lng: Number(form.lng), area_layanan: Number(form.area_layanan) };
-      onSession(await api(path, { method: 'POST', body: JSON.stringify(payload) }));
+      onSession(await api(path, { method: 'POST', body: JSON.stringify(payload) }), mode === 'login');
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -103,6 +239,24 @@ function AuthScreen({ onSession }) {
       <section className="auth-art">
         <div className="brand brand-light"><span className="brand-mark"><Icon name="basket" size={20} /></span>
           <span>Mitra<span className="brand-accent">Laundry</span></span></div>
+        <svg className="prayer-rug-art" viewBox="0 0 300 410" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="rug-fill" x1="150" y1="27" x2="150" y2="385" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#F4FFF8" stopOpacity=".23" />
+              <stop offset="1" stopColor="#B6E0C8" stopOpacity=".09" />
+            </linearGradient>
+          </defs>
+          <path d="M66 57 150 20l84 37 25 295-109 39-109-39L66 57Z" fill="url(#rug-fill)" stroke="#D8F1E1" strokeOpacity=".7" strokeWidth="2" />
+          <path d="m81 68 69-30 69 30 20 271-89 32-89-32L81 68Z" stroke="#E8F7ED" strokeOpacity=".76" strokeWidth="2" />
+          <path d="M96 105 150 69l54 36v103c0 34-22 66-54 85-32-19-54-51-54-85V105Z" stroke="#E6F5E9" strokeOpacity=".82" strokeWidth="2" />
+          <path d="m112 121 38-27 38 27v77c0 24-14 47-38 64-24-17-38-40-38-64v-77Z" fill="#F4FFF8" fillOpacity=".08" stroke="#D4EEDF" strokeOpacity=".72" strokeWidth="2" />
+          <path d="M126 148h48m-42 14h36m-31 14h26m-20 14h14" stroke="#EDF9F0" strokeOpacity=".68" strokeWidth="2" strokeLinecap="round" />
+          <path d="M80 82h140M74 320h152" stroke="#E8F7ED" strokeOpacity=".56" strokeWidth="2" />
+          <path d="m65 75 9-12 9 12m-27 254 9 12 9-12m148-254 9-12 9 12m-27 254 9 12 9-12" stroke="#D8F1E1" strokeOpacity=".7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="150" cy="50" r="5" fill="#E8F7ED" fillOpacity=".74" />
+          <circle cx="150" cy="363" r="5" fill="#E8F7ED" fillOpacity=".74" />
+        </svg>
+        <FloatingAuthBubbles />
         <div className="auth-copy">
           <span className="eyebrow eyebrow-light">BERSIH UNTUK RUMAH IBADAH</span>
           <h1>Perawatan perlengkapan ibadah, lebih mudah.</h1>
@@ -160,6 +314,8 @@ function AuthScreen({ onSession }) {
 function OrderCard({ order, role, onUpdate }) {
   const next = role === 'pemilik_laundry' ? nextOwnerStatus[order.status] || [] : [];
   const canCancel = role === 'takmir' && order.status === 'menunggu_konfirmasi';
+  const contactName = role === 'pemilik_laundry' ? order.nama_masjid : order.nama_laundry;
+  const contactPhone = role === 'pemilik_laundry' ? order.telepon_masjid : order.telepon_laundry;
   return (
     <article className="order-card">
       <div className="order-top">
@@ -175,7 +331,10 @@ function OrderCard({ order, role, onUpdate }) {
         </div>)}
       </div>
       {order.catatan && <p className="order-note">Catatan: {order.catatan}</p>}
+      {order.opsi_antar_jemput && order.opsi_antar_jemput !== 'tidak_perlu' &&
+        <p className="order-note">Layanan: {pickupOptionNames[order.opsi_antar_jemput] || order.opsi_antar_jemput}</p>}
       <div className="order-total"><span>Total pesanan</span><strong>{money(order.total_harga)}</strong></div>
+      <ContactLinks phone={contactPhone} message={whatsappMessage(order, contactName)} instagram={order.instagram_laundry} />
       {order.riwayat?.length > 0 && <div className="timeline">
         {order.riwayat.map((entry) => <div className="timeline-row" key={entry.id_pesanan + entry.status + entry.dibuat_pada}>
           <i /><span><b>{statusNames[entry.status]}</b> · {entry.nama_lengkap}<small>{shortDate(entry.dibuat_pada)}</small></span>
@@ -192,6 +351,122 @@ function OrderCard({ order, role, onUpdate }) {
   );
 }
 
+function OrderDialog({ laundries, initialLaundryId, loading, busy, onClose, onSubmit }) {
+  const [laundryId, setLaundryId] = useState(initialLaundryId ? String(initialLaundryId) : '');
+  const [quantities, setQuantities] = useState({});
+  const [pickupOption, setPickupOption] = useState('tidak_perlu');
+  const [notes, setNotes] = useState('');
+  useEffect(() => {
+    if (!laundries.length) return;
+    const preferred = laundries.find((item) => String(item.id_laundry) === String(initialLaundryId));
+    setLaundryId((current) => preferred?.id_laundry
+      ? String(preferred.id_laundry)
+      : laundries.some((item) => String(item.id_laundry) === current)
+        ? current
+        : String(laundries[0].id_laundry));
+  }, [initialLaundryId, laundries]);
+
+  const laundry = laundries.find((item) => String(item.id_laundry) === laundryId);
+  const services = laundry?.layanan || [];
+  const selectedItems = services
+    .filter((service) => Number(quantities[service.id_layanan]) > 0)
+    .map((service) => ({
+      id_layanan: service.id_layanan,
+      nama_layanan: service.nama_layanan,
+      harga: Number(service.harga),
+      satuan: service.satuan || 'satuan',
+      kuantitas: Number(quantities[service.id_layanan]),
+    }));
+  const estimatedTotal = selectedItems.reduce((sum, item) => sum + item.harga * item.kuantitas, 0);
+
+  const submit = (event) => {
+    event.preventDefault();
+    if (!laundry || !selectedItems.length) return;
+    onSubmit({
+      id_laundry: Number(laundry.id_laundry),
+      items: selectedItems.map(({ id_layanan, kuantitas }) => ({ id_layanan, kuantitas })),
+      opsi_antar_jemput: pickupOption,
+      catatan: notes.trim(),
+    });
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !busy) onClose();
+    }}>
+      <section className="order-dialog" role="dialog" aria-modal="true" aria-labelledby="order-dialog-title">
+        <div className="dialog-heading">
+          <div><span className="eyebrow">PESANAN BARU</span><h2 id="order-dialog-title">Buat pesanan laundry</h2>
+            <p>Pilih mitra dan perlengkapan ibadah yang ingin dicuci.</p></div>
+          <button type="button" className="icon-button dialog-close" onClick={onClose} disabled={busy} aria-label="Tutup">×</button>
+        </div>
+        {loading ? <div className="dialog-loading"><span className="spinner" />Memuat mitra terverifikasi…</div> :
+          <form onSubmit={submit} className="order-dialog-form">
+            <label className="field"><span>Mitra laundry terverifikasi</span>
+              <select value={laundryId} onChange={(event) => {
+                setLaundryId(event.target.value);
+                setQuantities({});
+              }} required>
+                <option value="">Pilih mitra laundry</option>
+                {laundries.map((item) => <option key={item.id_laundry} value={item.id_laundry}>
+                  {item.nama_laundry} · radius {item.area_layanan} km
+                </option>)}
+              </select>
+            </label>
+            {laundry && <>
+              <div className="dialog-services">
+                <div className="dialog-subheading"><strong>Layanan dan jumlah</strong>
+                  <span>Pilih satu atau beberapa layanan</span></div>
+                {services.length ? services.map((service) => {
+                  const quantity = quantities[service.id_layanan] || '';
+                  return <div className="dialog-service-row" key={service.id_layanan}>
+                    <label className="dialog-service-check">
+                      <input type="checkbox" checked={Number(quantity) > 0} onChange={(event) => {
+                        setQuantities((current) => ({
+                          ...current,
+                          [service.id_layanan]: event.target.checked ? (current[service.id_layanan] || '1') : '',
+                        }));
+                      }} />
+                      <span><strong>{service.nama_layanan}</strong>
+                        <small>{money(service.harga)} / {service.satuan || 'satuan'}</small></span>
+                    </label>
+                    <input className="quantity-input" aria-label={`Jumlah ${service.nama_layanan}`}
+                      type="number" min="0.01" max="9999.99" step="0.01" inputMode="decimal"
+                      value={quantity} placeholder="Jumlah"
+                      onChange={(event) => setQuantities((current) => ({
+                        ...current, [service.id_layanan]: event.target.value,
+                      }))} />
+                  </div>;
+                }) : <p className="empty-mini">Mitra ini belum memiliki layanan aktif yang dapat dipesan.</p>}
+              </div>
+              <label className="field"><span>Opsi antar-jemput</span>
+                <select value={pickupOption} onChange={(event) => setPickupOption(event.target.value)}>
+                  <option value="tidak_perlu">Tidak perlu antar-jemput</option>
+                  <option value="antar_saja">Laundry mengantar</option>
+                  <option value="jemput_saja">Laundry menjemput</option>
+                  <option value="antar_jemput">Antar-jemput</option>
+                </select>
+              </label>
+              <label className="field"><span>Catatan perlengkapan ibadah</span>
+                <textarea rows="3" maxLength="1000" value={notes} onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Contoh: 4 karpet utama dan 12 mukena; noda di bagian ujung karpet." />
+              </label>
+              <div className="dialog-estimate"><span>Estimasi total</span><strong>{money(estimatedTotal)}</strong>
+                <small>Harga akhir dikonfirmasi mitra setelah penimbangan/pemeriksaan.</small>
+              </div>
+            </>}
+            <div className="dialog-actions">
+              <button type="button" className="button button-outline" onClick={onClose} disabled={busy}>Batal</button>
+              <button type="submit" className="button button-primary" disabled={busy || loading || !selectedItems.length}>
+                {busy ? 'Mengirim pesanan…' : 'Kirim pesanan'}
+              </button>
+            </div>
+          </form>}
+      </section>
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
@@ -202,14 +477,25 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [pending, setPending] = useState([]);
   const [services, setServices] = useState([]);
-  const [center, setCenter] = useState(null);
+  const [orderLaundries, setOrderLaundries] = useState([]);
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderLaundryId, setOrderLaundryId] = useState(null);
+  const [loadingOrderLaundries, setLoadingOrderLaundries] = useState(false);
+  const [center, setCenter] = useState(DEFAULT_SEARCH_CENTER);
+  const [radiusKm, setRadiusKm] = useState(10);
   const [searchText, setSearchText] = useState('');
+  const [locationQuery, setLocationQuery] = useState('');
+  const [placeMatches, setPlaceMatches] = useState([]);
+  const [selectedPlaceId, setSelectedPlaceId] = useState('');
+  const [geocoding, setGeocoding] = useState(false);
+  const [geocodeError, setGeocodeError] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
-  const [cart, setCart] = useState([]);
-  const [cartNote, setCartNote] = useState('');
   const [serviceForm, setServiceForm] = useState({ nama_layanan: '', harga: '', satuan: 'pcs' });
+  const [editingServiceId, setEditingServiceId] = useState(null);
+  const [savingService, setSavingService] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [celebrationId, setCelebrationId] = useState(0);
   const isOwner = user?.peran === 'pemilik_laundry';
   const isTakmir = user?.peran === 'takmir';
   const isAdmin = user?.peran === 'admin';
@@ -220,13 +506,18 @@ export default function App() {
     window.setTimeout(() => setNotice(''), 5000);
   }, []);
 
-  const acceptSession = useCallback((session) => {
+  const acceptSession = useCallback((session, celebrateLogin = false) => {
     saveSession(session);
     setUser(session.user);
+    if (celebrateLogin) setCelebrationId((current) => current + 1);
     setTab(session.user?.peran === 'takmir' ? 'directory' : session.user?.peran === 'admin' ? 'verification' : 'orders');
-    const lat = session.user?.lat_masjid;
-    const lng = session.user?.lng_masjid;
-    if (lat != null && lng != null) setCenter({ lat: Number(lat), lng: Number(lng) });
+    const rawLat = session.user?.lat_masjid;
+    const rawLng = session.user?.lng_masjid;
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    setCenter(rawLat != null && rawLng != null && isValidCoordinate(lat, lng)
+      ? { lat, lng }
+      : DEFAULT_SEARCH_CENTER);
   }, []);
 
   useEffect(() => {
@@ -237,7 +528,13 @@ export default function App() {
     api('/auth/me').then(({ user: current }) => {
       setUser(current);
       setTab(current.peran === 'takmir' ? 'directory' : current.peran === 'admin' ? 'verification' : 'orders');
-      if (current.lat_masjid != null) setCenter({ lat: Number(current.lat_masjid), lng: Number(current.lng_masjid) });
+      const rawLat = current.lat_masjid;
+      const rawLng = current.lng_masjid;
+      const lat = Number(rawLat);
+      const lng = Number(rawLng);
+      setCenter(rawLat != null && rawLng != null && isValidCoordinate(lat, lng)
+        ? { lat, lng }
+        : DEFAULT_SEARCH_CENTER);
     }).catch((error) => {
       clearSession();
       setNotice(error.message);
@@ -269,16 +566,16 @@ export default function App() {
 
   const search = async (event) => {
     event?.preventDefault();
-    if (!center) {
-      flash('Pilih lokasi pencarian melalui GPS atau klik titik pada peta.');
+    if (!center || !Number.isFinite(center.lat) || !Number.isFinite(center.lng)) {
+      flash('Pilih lokasi pencarian melalui GPS, nama wilayah, atau klik titik pada peta.');
       return;
     }
     setLoading(true);
     try {
       const query = new URLSearchParams({
-        lat: String(center.lat), lng: String(center.lng), radiusKm: '50',
+        lat: String(center.lat), lng: String(center.lng), radiusKm: String(radiusKm),
       });
-        if (serviceFilter) query.set('service', serviceFilter);
+      if (serviceFilter) query.set('service', serviceFilter);
       if (searchText.trim()) query.set('q', searchText.trim());
       const result = await api(`/laundries?${query}`);
       setLaundries(result.laundries);
@@ -291,8 +588,62 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (user && isTakmir && center) search();
-  }, [user, isTakmir, center?.lat, center?.lng]);
+    if (user && isTakmir && isValidCoordinate(center?.lat, center?.lng)) search();
+  }, [user, isTakmir, center?.lat, center?.lng, radiusKm]);
+
+  const findLocation = async (event) => {
+    event.preventDefault();
+    const queryText = locationQuery.trim();
+    if (!queryText) {
+      setGeocodeError('Masukkan nama kota, kecamatan, atau wilayah yang ingin dicari.');
+      return;
+    }
+
+    setGeocoding(true);
+    setGeocodeError('');
+    setPlaceMatches([]);
+    try {
+      const params = new URLSearchParams({
+        q: queryText,
+        format: 'jsonv2',
+        limit: '5',
+      });
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
+      if (!response.ok) {
+        throw new Error(response.status === 429
+          ? 'Pencarian lokasi sedang dibatasi. Tunggu sebentar lalu coba lagi.'
+          : 'Layanan pencarian lokasi tidak tersedia. Coba kembali nanti.');
+      }
+      const places = await response.json();
+      if (!places.length) {
+        setGeocodeError('Lokasi tidak ditemukan. Coba nama wilayah yang lebih spesifik.');
+        return;
+      }
+      if (!Number.isFinite(Number(places[0].lat)) || !Number.isFinite(Number(places[0].lon))) {
+        throw new Error('Lokasi yang ditemukan tidak memiliki koordinat yang valid.');
+      }
+      setPlaceMatches(places);
+      setSelectedPlaceId(String(places[0].place_id));
+      setCenter({ lat: Number(places[0].lat), lng: Number(places[0].lon) });
+      setLocationQuery(places[0].display_name);
+    } catch (error) {
+      setGeocodeError(error.message || 'Lokasi tidak dapat dicari. Periksa koneksi internet Anda.');
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
+  const choosePlace = (place) => {
+    const lat = Number(place.lat);
+    const lng = Number(place.lon);
+    if (!isValidCoordinate(lat, lng)) {
+      setGeocodeError('Lokasi yang dipilih tidak memiliki koordinat yang valid.');
+      return;
+    }
+    setSelectedPlaceId(String(place.place_id));
+    setCenter({ lat, lng });
+    setLocationQuery(place.display_name);
+  };
 
   const useLocation = () => {
     if (!navigator.geolocation) {
@@ -306,42 +657,34 @@ export default function App() {
     );
   };
 
-  const addToCart = (laundry, service) => {
-    if (cart.length && cart[0].id_laundry !== laundry.id_laundry) {
-      flash('Satu pesanan hanya dapat berisi layanan dari satu laundry.');
-      return;
+  const openOrderDialog = async (laundry = null) => {
+    setOrderModalOpen(true);
+    setOrderLaundryId(laundry?.id_laundry ?? null);
+    setLoadingOrderLaundries(true);
+    try {
+      const result = await api('/laundries/verified');
+      setOrderLaundries(result.laundries);
+      if (!result.laundries.length) flash('Belum ada mitra terverifikasi yang tersedia untuk dipesan.');
+      if (!laundry && result.laundries.length) setOrderLaundryId(result.laundries[0].id_laundry);
+    } catch (error) {
+      setOrderLaundries([]);
+      flash(error.message);
+    } finally {
+      setLoadingOrderLaundries(false);
     }
-    setCart((items) => {
-      const current = items.find((item) => item.id_layanan === service.id_layanan);
-      if (current) return items.map((item) => item.id_layanan === service.id_layanan
-        ? { ...item, kuantitas: Number(item.kuantitas) + 1 } : item);
-      return [...items, {
-        id_laundry: laundry.id_laundry,
-        nama_laundry: laundry.nama_laundry,
-        id_layanan: service.id_layanan,
-        nama_layanan: service.nama_layanan,
-        harga: service.harga,
-        satuan: service.satuan,
-        kuantitas: 1,
-      }];
-    });
   };
 
-  const submitOrder = async () => {
-    if (!cart.length) return;
+  const submitOrder = async (order) => {
     setBusy(true);
     try {
       await api('/orders', {
         method: 'POST',
-        body: JSON.stringify({
-          items: cart.map(({ id_layanan, kuantitas }) => ({ id_layanan, kuantitas })),
-          catatan: cartNote,
-        }),
+        body: JSON.stringify(order),
       });
-      setCart([]);
-      setCartNote('');
       await loadOrders();
+      setOrderModalOpen(false);
       setTab('orders');
+      setCelebrationId((current) => current + 1);
       flash('Pesanan berhasil dikirim ke mitra.', 'success');
     } catch (error) {
       flash(error.message);
@@ -372,16 +715,40 @@ export default function App() {
 
   const addService = async (event) => {
     event.preventDefault();
+    setSavingService(true);
     try {
-      await api('/services', { method: 'POST', body: JSON.stringify({
-        ...serviceForm, harga: Number(serviceForm.harga),
-      }) });
+      const payload = { ...serviceForm, harga: Number(serviceForm.harga) };
+      if (editingServiceId) {
+        await api(`/services/${editingServiceId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await api('/services', { method: 'POST', body: JSON.stringify(payload) });
+      }
       setServiceForm({ nama_layanan: '', harga: '', satuan: 'pcs' });
+      setEditingServiceId(null);
       await loadServices();
-      flash('Layanan berhasil ditambahkan.', 'success');
+      flash(editingServiceId ? 'Layanan berhasil diperbarui.' : 'Layanan berhasil ditambahkan.', 'success');
     } catch (error) {
       flash(error.message);
+    } finally {
+      setSavingService(false);
     }
+  };
+
+  const editService = (service) => {
+    setEditingServiceId(service.id_layanan);
+    setServiceForm({
+      nama_layanan: service.nama_layanan,
+      harga: String(service.harga),
+      satuan: service.satuan,
+    });
+  };
+
+  const cancelServiceEdit = () => {
+    setEditingServiceId(null);
+    setServiceForm({ nama_layanan: '', harga: '', satuan: 'pcs' });
   };
 
   const toggleService = async (service) => {
@@ -396,19 +763,30 @@ export default function App() {
     }
   };
 
+  const deleteService = async (service) => {
+    if (!window.confirm(`Hapus layanan "${service.nama_layanan}"?`)) return;
+    try {
+      await api(`/services/${service.id_layanan}`, { method: 'DELETE' });
+      if (editingServiceId === service.id_layanan) cancelServiceEdit();
+      await loadServices();
+      flash('Layanan berhasil dihapus.', 'success');
+    } catch (error) {
+      flash(error.message);
+    }
+  };
+
   const logout = () => {
     clearSession();
     setUser(null);
     setOrders([]);
     setLaundries([]);
-    setCart([]);
+    setOrderLaundries([]);
+    setOrderModalOpen(false);
   };
 
   const activeServices = useMemo(() => laundries.flatMap((laundry) =>
     laundry.layanan.map((service) => ({ ...service, id_laundry: laundry.id_laundry, nama_laundry: laundry.nama_laundry })),
   ), [laundries]);
-  const cartTotal = cart.reduce((total, item) => total + Number(item.harga) * Number(item.kuantitas), 0);
-
   if (!ready) return <div className="loading-screen"><span className="spinner" />Menyiapkan ruang kerja…</div>;
   if (!user) return <AuthScreen onSession={acceptSession} />;
 
@@ -419,6 +797,7 @@ export default function App() {
       : [['verification', 'Verifikasi mitra', 'check']];
 
   return (
+    <>
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#" onClick={(event) => event.preventDefault()}>
@@ -455,30 +834,55 @@ export default function App() {
               <div className="section-title"><span className="icon-soft"><Icon name="search" /></span>
                 <div><h2>Cari laundry terdekat</h2><p>Hasil hanya menampilkan mitra yang sudah terverifikasi.</p></div>
               </div>
-              <form className="search-form" onSubmit={search}>
-                <label className="field"><span>Nama laundry atau area</span>
-                  <input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Contoh: laundry karpet" /></label>
-                <label className="field"><span>Jenis layanan</span>
-                  <select value={serviceFilter} onChange={(event) => setServiceFilter(event.target.value)}>
-                    <option value="">Semua layanan</option>
-                    {[...new Set(activeServices.map((service) => service.nama_layanan))]
-                      .sort((a, b) => a.localeCompare(b, 'id'))
-                      .map((name) => <option key={name} value={name}>{name}</option>)}
+              <div className="search-form">
+                <form className="location-search-form" onSubmit={findLocation}>
+                  <label className="field"><span>Cari nama lokasi atau wilayah</span>
+                    <input value={locationQuery} onChange={(event) => setLocationQuery(event.target.value)}
+                      placeholder="Contoh: Pangkalpinang" /></label>
+                  <button className="button button-outline" disabled={geocoding}>
+                    <Icon name="pin" size={16} /> {geocoding ? 'Mencari lokasi…' : 'Cari lokasi'}
+                  </button>
+                </form>
+                {geocodeError && <p className="geocode-error" role="status">{geocodeError}</p>}
+                {placeMatches.length > 1 && <label className="field place-results"><span>Hasil lokasi</span>
+                  <select value={selectedPlaceId} onChange={(event) => {
+                    const selected = placeMatches.find((place) => String(place.place_id) === event.target.value);
+                    if (selected) choosePlace(selected);
+                  }}>
+                    {placeMatches.map((place) => <option key={place.place_id} value={place.place_id}>{place.display_name}</option>)}
                   </select>
-                </label>
-                <button className="button button-primary search-submit" disabled={loading}>
-                  <Icon name="search" size={16} /> {loading ? 'Mencari…' : 'Cari mitra'}
-                </button>
-              </form>
+                </label>}
+                <form className="search-filter-form" onSubmit={search}>
+                  <label className="field"><span>Nama laundry atau area</span>
+                    <input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Contoh: laundry karpet" /></label>
+                  <label className="field"><span>Jenis layanan</span>
+                    <select value={serviceFilter} onChange={(event) => setServiceFilter(event.target.value)}>
+                      <option value="">Semua layanan</option>
+                      {[...new Set(activeServices.map((service) => service.nama_layanan))]
+                        .sort((a, b) => a.localeCompare(b, 'id'))
+                        .map((name) => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>
+                  <label className="field"><span>Radius pencarian</span>
+                    <select value={radiusKm} onChange={(event) => setRadiusKm(Number(event.target.value))}>
+                      {SEARCH_RADII.map((radius) => <option key={radius} value={radius}>{radius} km</option>)}
+                    </select>
+                  </label>
+                  <button className="button button-primary search-submit" disabled={loading}>
+                    <Icon name="search" size={16} /> {loading ? 'Mencari…' : 'Cari mitra'}
+                  </button>
+                </form>
+              </div>
               <div className="coordinate-row"><Icon name="pin" size={15} />
                 {center ? `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}` : 'Pilih lokasi pada peta'}
-                <span>Jangkauan hingga 50 km</span>
+                <span>Radius {radiusKm} km</span>
               </div>
             </div>
             <div className="map-panel panel"><div className="panel-heading"><div><h2>Peta mitra</h2>
               <p>{laundries.length} mitra sesuai lokasi dan jangkauan</p></div>
               <span className="map-legend"><i /> Laundry terverifikasi</span></div>
-              <MapView center={center} laundries={laundries} onChoose={setCenter} />
+              <MapView center={center} laundries={laundries} radiusKm={radiusKm} onChoose={setCenter} />
+              <p className="map-attribution">Pencarian lokasi: © OpenStreetMap contributors (Nominatim).</p>
             </div>
           </section>
           <section className="results-section">
@@ -497,30 +901,35 @@ export default function App() {
                 <div className="verified-label"><Icon name="check" size={14} /> Mitra resmi terverifikasi</div>
                 <div className="service-list">
                   {laundry.layanan.map((service) => <div className="service-row" key={service.id_layanan}>
-                    <div><strong>{service.nama_layanan}</strong><span>{money(service.harga)} / {service.satuan}</span></div>
-                    <button className="add-service" title="Tambah ke pesanan" onClick={() => addToCart(laundry, service)}><Icon name="plus" size={17} /></button>
+                    <div><strong>{service.nama_layanan}</strong>
+                      <span>{service.harga != null ? `${money(service.harga)} / ${service.satuan || 'satuan'}` : 'Harga dikonfirmasi mitra'}</span>
+                    </div>
                   </div>)}
                   {!laundry.layanan.length && <span className="muted">Belum ada layanan aktif.</span>}
                 </div>
-                <a className="phone-link" href={`tel:${laundry.telepon}`}>Hubungi · {laundry.telepon}</a>
+                <button className="button button-primary partner-order-button"
+                  disabled={!laundry.layanan.length}
+                  onClick={() => openOrderDialog(laundry)}>
+                  Buat pesanan <Icon name="arrow" size={15} />
+                </button>
+                <ContactLinks phone={laundry.telepon}
+                  message={`Halo ${laundry.nama_laundry}, saya ${user.nama_lengkap}. Saya ingin bertanya mengenai layanan: ${laundry.layanan.map((service) => service.nama_layanan).join(', ') || 'laundry perlengkapan ibadah'}.`}
+                  instagram={laundry.instagram} />
+                <a className="phone-link" href={`tel:${laundry.telepon}`}>Telepon · {laundry.telepon}</a>
               </article>)}
             </div> : <div className="empty-state panel"><span className="empty-icon"><Icon name="pin" size={24} /></span>
               <h3>Belum ada mitra dalam jangkauan</h3><p>Coba lokasi lain di peta atau hapus filter pencarian.</p></div>}
           </section>
-          {cart.length > 0 && <aside className="cart-bar">
-            <div className="cart-summary"><span className="cart-icon"><Icon name="basket" /></span>
-              <div><strong>{cart.length} layanan · {cart[0].nama_laundry}</strong><span>Estimasi {money(cartTotal)}</span></div>
-            </div>
-            <input aria-label="Catatan pesanan" placeholder="Catatan untuk mitra (opsional)" value={cartNote}
-              onChange={(event) => setCartNote(event.target.value)} />
-            <button className="button button-primary" onClick={submitOrder} disabled={busy}>Buat pesanan <Icon name="arrow" size={16} /></button>
-            <button className="text-button" onClick={() => setCart([])}>Kosongkan</button>
-          </aside>}
         </>}
 
         {isTakmir && tab === 'orders' && <section className="content-section">
           <div className="section-heading"><div><span className="eyebrow">RIWAYAT & PELACAKAN</span>
-            <h2>Pesanan saya</h2></div><button className="button button-outline" onClick={() => loadOrders().catch((error) => flash(error.message))}>Muat ulang</button></div>
+            <h2>Pesanan saya</h2></div>
+            <div className="order-list-actions">
+              <button className="button button-primary" onClick={() => openOrderDialog()}><Icon name="plus" size={16} /> Buat pesanan</button>
+              <button className="button button-outline" onClick={() => loadOrders().catch((error) => flash(error.message))}>Muat ulang</button>
+            </div>
+          </div>
           {orders.length ? <div className="orders-grid">{orders.map((order) => <OrderCard key={order.id_pesanan}
             order={order} role={user.peran} onUpdate={updateOrder} />)}</div>
             : <div className="empty-state panel"><span className="empty-icon"><Icon name="order" size={24} /></span>
@@ -541,27 +950,38 @@ export default function App() {
 
         {isOwner && tab === 'services' && <section className="content-section services-layout">
           <div className="service-manager panel">
-            <div className="section-heading"><div><span className="eyebrow">KATALOG</span><h2>Layanan & harga</h2></div></div>
+            <div className="section-heading"><div><span className="eyebrow">KATALOG</span>
+              <h2>{editingServiceId ? 'Edit layanan' : 'Tambah layanan'}</h2></div></div>
             <form className="add-service-form" onSubmit={addService}>
-              <Field label="Nama layanan" placeholder="Contoh: Cuci karpet" value={serviceForm.nama_layanan}
+              <Field label="Nama layanan" placeholder="Contoh: Cuci karpet" maxLength={255} value={serviceForm.nama_layanan}
                 onChange={(event) => setServiceForm((current) => ({ ...current, nama_layanan: event.target.value }))} required />
               <div className="form-grid">
-                <Field label="Harga (Rp)" type="number" min="0" step="1000" placeholder="12000"
+                <Field label="Harga (Rp)" type="number" min="0" step="0.01" placeholder="12000"
                   value={serviceForm.harga} onChange={(event) => setServiceForm((current) => ({ ...current, harga: event.target.value }))} required />
-                <label className="field"><span>Satuan</span><select value={serviceForm.satuan}
-                  onChange={(event) => setServiceForm((current) => ({ ...current, satuan: event.target.value }))}>
-                  <option value="pcs">pcs</option><option value="kg">kg</option><option value="m²">m²</option><option value="meter">meter</option>
-                </select></label>
+                <Field label="Satuan" placeholder="pcs, kg, m²" maxLength={50} value={serviceForm.satuan}
+                  onChange={(event) => setServiceForm((current) => ({ ...current, satuan: event.target.value }))} required />
               </div>
-              <button className="button button-primary"><Icon name="plus" size={16} /> Tambah layanan</button>
+              <div className="service-form-actions">
+                <button className="button button-primary" disabled={savingService}>
+                  <Icon name={editingServiceId ? 'check' : 'plus'} size={16} />
+                  {savingService ? 'Menyimpan…' : editingServiceId ? 'Simpan perubahan' : 'Tambah layanan'}
+                </button>
+                {editingServiceId && <button type="button" className="button button-outline" onClick={cancelServiceEdit} disabled={savingService}>Batal edit</button>}
+              </div>
             </form>
           </div>
           <div className="service-list-panel panel"><div className="panel-heading"><div><h2>Daftar layanan</h2>
             <p>Harga dan satuan yang tampil kepada pengurus masjid.</p></div><span className="result-count">{services.length}</span></div>
             {services.length ? services.map((service) => <div className={`manage-service ${service.aktif ? '' : 'service-disabled'}`} key={service.id_layanan}>
-              <div><strong>{service.nama_layanan}</strong><span>{money(service.harga)} / {service.satuan}</span></div>
-              <button className={`toggle ${service.aktif ? 'toggle-on' : ''}`} onClick={() => toggleService(service)}
-                aria-label={service.aktif ? 'Nonaktifkan layanan' : 'Aktifkan layanan'}><i /></button>
+              <div className="managed-service-info"><strong>{service.nama_layanan}</strong>
+                <span>{money(service.harga)} / {service.satuan} · {service.aktif ? 'Aktif' : 'Nonaktif'}</span>
+              </div>
+              <div className="managed-service-actions">
+                <button type="button" className="text-button service-edit-button" onClick={() => editService(service)}>Edit</button>
+                <button type="button" className={`toggle ${service.aktif ? 'toggle-on' : ''}`} onClick={() => toggleService(service)}
+                  aria-label={service.aktif ? 'Nonaktifkan layanan' : 'Aktifkan layanan'} aria-pressed={Boolean(service.aktif)}><i /></button>
+                <button type="button" className="text-button service-delete-button" onClick={() => deleteService(service)}>Hapus</button>
+              </div>
             </div>) : <div className="empty-mini">Belum ada layanan. Tambahkan layanan pertama Anda.</div>}
           </div>
         </section>}
@@ -588,9 +1008,20 @@ export default function App() {
             <h3>Semua pengajuan sudah ditinjau</h3><p>Pengajuan mitra baru akan muncul di sini.</p></div>}
         </section>}
 
+        {orderModalOpen && <OrderDialog
+          laundries={orderLaundries}
+          initialLaundryId={orderLaundryId}
+          loading={loadingOrderLaundries}
+          busy={busy}
+          onClose={() => setOrderModalOpen(false)}
+          onSubmit={submitOrder}
+        />}
+
         <footer className="footer-note"><span>Untuk kebersihan dan kenyamanan jamaah.</span>
           <span>Perkiraan jarak dihitung berdasarkan koordinat, bukan rute jalan.</span></footer>
       </main>
     </div>
+    {celebrationId > 0 && <SuccessBubbles key={celebrationId} onDone={() => setCelebrationId(0)} />}
+    </>
   );
 }

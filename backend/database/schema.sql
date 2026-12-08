@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS laundry (
   nama_laundry VARCHAR(255) NOT NULL,
   alamat TEXT NOT NULL,
   telepon VARCHAR(20) NOT NULL,
+  instagram VARCHAR(255) NULL,
   lokasi POINT NOT NULL SRID 4326,
   area_layanan DECIMAL(7,2) NOT NULL COMMENT 'Radius maksimal layanan dalam KM',
   status_verifikasi ENUM('menunggu_verifikasi', 'disetujui', 'ditolak')
@@ -70,6 +71,8 @@ CREATE TABLE IF NOT EXISTS pesanan (
   tanggal_pesan DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   total_harga DECIMAL(12,2) NOT NULL,
   catatan TEXT NULL,
+  opsi_antar_jemput ENUM('tidak_perlu', 'antar_saja', 'jemput_saja', 'antar_jemput')
+    NOT NULL DEFAULT 'tidak_perlu',
   status ENUM(
     'menunggu_konfirmasi', 'dikonfirmasi', 'dijemput', 'diproses',
     'siap_diambil', 'selesai', 'ditolak', 'dibatalkan'

@@ -6,10 +6,13 @@ Aplikasi web untuk membantu pengurus masjid dan mushola menemukan laundry resmi 
 
 - **Takmir:** daftar/masuk, pencarian mitra berdasarkan titik pada peta atau GPS, filter layanan/nama, jarak terdekat, katalog harga per satuan, pemesanan beberapa layanan dari satu laundry, catatan, pembatalan sebelum konfirmasi, dan riwayat status.
 - **Pemilik laundry:** pendaftaran yang menunggu persetujuan, pengelolaan daftar dan harga layanan, daftar pesanan masuk, serta perubahan status sesuai tahapan operasional.
+- **Katalog mandiri:** pemilik dapat menambah, mengedit, mengaktifkan/menonaktifkan, dan menghapus layanan pada laundry miliknya. Layanan yang sudah tercatat di pesanan tidak dapat dihapus agar snapshot dan integritas riwayat tetap utuh; nonaktifkan layanan tersebut jika tidak ingin menawarkannya lagi.
 - **Admin:** meninjau pengajuan laundry dan menyetujui/menolak mitra. Hanya laundry berstatus disetujui yang ditampilkan sebagai mitra resmi.
-- **Peta dan pencarian:** Leaflet + OpenStreetMap, titik lokasi pengguna/masjid dan laundry. Pencarian membatasi hasil menurut radius pencarian dan radius layanan masing-masing laundry.
+- **Peta dan pencarian:** Leaflet + OpenStreetMap dengan titik awal Pangkalpinang (`-2.1316, 106.1169`), pencarian nama tempat/wilayah melalui Nominatim, pilihan radius 3/5/10/25/50 km, lingkaran jangkauan di peta, dan penyaringan hasil menurut radius pilihan serta radius layanan laundry.
 - **Transaksi:** total dihitung ulang di server; detail menyimpan nama layanan, kuantitas, satuan, dan harga saat pemesanan agar perubahan harga berikutnya tidak mengubah histori.
+- **Antar-jemput:** pilihan layanan antar/ambil tersimpan pada pesanan, terpisah dari catatan perlengkapan.
 - **Pelacakan:** status berurutan dari menunggu konfirmasi hingga selesai, dengan riwayat waktu dan pelaku perubahan.
+- **Form pesanan takmir:** tersedia dari kartu mitra dan tab “Pesanan saya”; memilih mitra terverifikasi dan layanan aktifnya, jumlah/berat, opsi antar-jemput, catatan barang, serta menghitung estimasi harga sebelum dikirim.
 
 ## Persyaratan dan setup lokal (Windows/Laragon)
 
@@ -18,6 +21,7 @@ Butuh Node.js 20+ (diuji dengan Node 26), npm, dan MySQL 8.4.3 yang berjalan dar
 ### 1. Siapkan database dan API
 
 1. Pastikan MySQL aktif di Laragon. Di phpMyAdmin, impor `backend/database/schema.sql`. Skema ini ditujukan untuk database pengembangan baru bernama `proyek_mitralaundry`.
+   Untuk database yang sudah berisi tabel dan data, jangan impor ulang seluruh skema; jalankan migrasi satu kali yang relevan: `backend/database/migrations/20261206_add_antar_jemput_to_pesanan.sql` dan `backend/database/migrations/20261207_add_instagram_to_laundry.sql`.
 2. Pada **Terminal 1**:
 
    ```powershell
@@ -47,7 +51,7 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-Buka URL yang ditampilkan Vite (umumnya `http://localhost:5173`). Ubah `VITE_API_URL` di `frontend/.env` bila API berjalan di alamat lain. Akses geolokasi browser memerlukan izin pengguna dan konteks localhost/HTTPS; lokasi juga dapat dipilih dengan mengeklik peta. Peta memerlukan koneksi internet ke tile OpenStreetMap dan menampilkan atribusi sesuai ketentuan penyedia tile.
+Buka URL yang ditampilkan Vite (umumnya `http://localhost:5173`). Ubah `VITE_API_URL` di `frontend/.env` bila API berjalan di alamat lain. Akses geolokasi browser memerlukan izin pengguna dan konteks localhost/HTTPS; lokasi juga dapat dipilih dengan mengeklik peta atau mencari nama wilayah. Geocoding Nominatim berjalan hanya setelah pencarian manual (bukan autocomplete), dan aplikasi menampilkan atribusi OpenStreetMap. Peta memerlukan koneksi internet ke tile OpenStreetMap dan menampilkan atribusi sesuai ketentuan penyedia tile.
 
 ### Pemeriksaan
 
@@ -76,6 +80,21 @@ Tabel `pengguna`, `masjid`, `laundry`, `layanan`, dan `pesanan` dari proposal su
 | Integritas historis | Relasi lama mengizinkan `id_layanan` tidak cocok dengan `id_laundry` pada pesanan | Detail memakai foreign key gabungan ke pesanan dan layanan dengan `id_laundry` yang sama; penghapusan data yang sudah dipakai dibatasi |
 
 `backend/database/schema.sql` adalah skema target untuk database baru. Jika database lokal sudah berisi dump lama atau data operasional, **jangan** mengimpor skema ini dengan harapan tabel `IF NOT EXISTS` akan mengubah struktur lama; buat backup dan lakukan migrasi terencana sebelum menghubungkan aplikasi. Geometri lama perlu dipastikan benar-benar memakai longitude/latitude dan SRID 4326 sebelum dipakai.
+
+Layanan dibaca lewat relasi `layanan.id_laundry = laundry.id_laundry` dan hanya `aktif = 1` yang ditampilkan/ditawarkan. Endpoint direktori menormalisasi tipe ID sebelum mengelompokkan layanan, dan `/api/laundries/verified` menyediakan mitra terverifikasi beserta layanan aktif untuk form pesanan. Bila kartu mitra tetap kosong, periksa relasi data tanpa mengubahnya secara otomatis:
+
+```sql
+SELECT l.id_laundry, l.nama_laundry, l.status_verifikasi,
+       COUNT(s.id_layanan) AS jumlah_layanan,
+       SUM(CASE WHEN s.aktif = 1 THEN 1 ELSE 0 END) AS jumlah_layanan_aktif
+FROM laundry l
+LEFT JOIN layanan s ON s.id_laundry = l.id_laundry
+GROUP BY l.id_laundry, l.nama_laundry, l.status_verifikasi;
+```
+
+Pastikan layanan yang dimaksud benar-benar menunjuk `id_laundry` mitra yang tepat dan status `aktif` bernilai `1`. Jangan mengganti `id_laundry` dengan tebakan: tiap layanan/harga milik mitra tertentu.
+
+API katalog mewajibkan peran `pemilik_laundry` untuk `POST`, `PATCH`, dan `DELETE`, dan selalu memakai `id_laundry` dari akun terautentikasi (bukan nilai dari payload). Endpoint mitra terverifikasi hanya menyertakan layanan `aktif = 1`, sedangkan `GET /api/services?laundryId=...` untuk dashboard pemilik menampilkan layanan aktif dan nonaktif milik sendiri.
 
 ## Efisiensi pencarian dan cara evaluasi
 
